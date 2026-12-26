@@ -1,0 +1,65 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack MuYuanHubIOS.zip if present
+        run: |
+          if [ ! -f project.yml ] && [ -f MuYuanHubIOS.zip ]; then
+            unzip -o MuYuanHubIOS.zip || [ -f project.yml ]
+          fi
+
+      - name: Generate Xcode project
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned Release app
+        run: |
+          xcodebuild -project MuYuanHub.xcodeproj \
+            -scheme MuYuanHub \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf Payload MuYuanHub-v1.0.2-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MuYuanHub.app Payload/
+          codesign --force --deep --sign - --timestamp=none Payload/MuYuanHub.app
+          zip -qry MuYuanHub-v1.0.2-unsigned.ipa Payload
+          ls -lh MuYuanHub-v1.0.2-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuYuanHub-v1.0.2-unsigned-ipa
+          path: MuYuanHub-v1.0.2-unsigned.ipa
+
+      - name: Publish Release Asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.0.2 MuYuanHub-v1.0.2-unsigned.ipa \
+            --title "奶牧 MuYuanHub iOS v1.0.2 (Unsigned IPA)" \
+            --notes "Unsigned iOS IPA build for self-signing / AltStore / SideStore / TrollStore." \
+            || gh release upload v1.0.2 MuYuanHub-v1.0.2-unsigned.ipa --clobber
